@@ -286,6 +286,66 @@ def capture_worker():
 
 _x11_display = None
 
+def _define_blank_cursor(x11):
+    """Define a blank 1x1 cursor on the root window, trying the
+    available libX11 cursor-creation paths in turn. Returns the open
+    display on success, None otherwise. Never raises: every symbol is
+    probed before use, because some libX11 builds (e.g. Fedora 45's
+    1.8.13) do not export XCreateBitmapCursor.
+    """
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x11.XDefaultRootWindow.restype = ctypes.c_void_p
+    x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+    x11.XFreePixmap.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    x11.XDefineCursor.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    dpy = x11.XOpenDisplay(None)
+    if not dpy:
+        log.write("Cursor hide: XOpenDisplay failed (DISPLAY=" + str(os.environ.get("DISPLAY")) + ")\n")
+        log.flush()
+        return None
+    root = x11.XDefaultRootWindow(dpy)
+    # 1x1 all-zero bitmap: source and mask both blank => fully transparent
+    # pixel. (XCreateBitmapFromData returns a 1-plane Pixmap.)
+    bitmap = None
+    if hasattr(x11, "XCreateBitmapFromData"):
+        x11.XCreateBitmapFromData.restype = ctypes.c_void_p
+        x11.XCreateBitmapFromData.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
+        bitmap = x11.XCreateBitmapFromData(dpy, root, b"\x00", 1, 1)
+    cursor = None
+    if bitmap and hasattr(x11, "XCreateBitmapCursor"):
+        # Preferred path: core XCreateBitmapCursor (most libX11 builds,
+        # including Raspberry Pi OS).
+        x11.XCreateBitmapCursor.restype = ctypes.c_void_p
+        x11.XCreateBitmapCursor.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        cursor = x11.XCreateBitmapCursor(dpy, root, bitmap, bitmap, 0, 0)
+        x11.XFreePixmap(dpy, bitmap)
+    elif bitmap and hasattr(x11, "XCreatePixmapCursor"):
+        # Fallback for builds without XCreateBitmapCursor: the 1-plane
+        # pixmap doubles as source and mask.
+        class _XColor(ctypes.Structure):
+            _fields_ = [("pixel", ctypes.c_ulong), ("red", ctypes.c_ushort),
+                        ("green", ctypes.c_ushort), ("blue", ctypes.c_ushort),
+                        ("flags", ctypes.c_byte)]
+        fg = _XColor()   # black — unused anyway, mask=0 is transparent
+        bg = _XColor()
+        bg.pixel = 0xFFFFFFFF
+        x11.XCreatePixmapCursor.restype = ctypes.c_void_p
+        x11.XCreatePixmapCursor.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                                            ctypes.c_void_p, ctypes.POINTER(_XColor),
+                                            ctypes.POINTER(_XColor), ctypes.c_uint, ctypes.c_uint]
+        cursor = x11.XCreatePixmapCursor(dpy, root, bitmap, bitmap,
+                                         ctypes.byref(fg), ctypes.byref(bg), 0, 0)
+        x11.XFreePixmap(dpy, bitmap)
+    if not cursor:
+        log.write("Cursor hide: no working cursor-creation path in this libX11 (bitmap=" + str(bool(bitmap)) + ")\n")
+        log.flush()
+        return None
+    # XDefineCursor is void; a bad cursor would surface via the X error
+    # handler, not a return value.
+    x11.XDefineCursor(dpy, root, cursor)
+    return dpy
+
 def hide_cursor():
     """Define a blank 1x1 cursor on the X root window so the pointer is
     invisible on this kiosk display.
@@ -299,6 +359,9 @@ def hide_cursor():
     X server frees a client's resources (including this cursor) when the
     client disconnects, and windows then revert to the default cursor.
     Process exit closes the connection and restores the normal cursor.
+
+    Purely cosmetic: any failure (missing library, missing symbols, no
+    display) is logged and the app continues with a visible cursor.
     """
     global _x11_display
     try:
@@ -307,37 +370,13 @@ def hide_cursor():
         log.write("Cursor hide: libX11.so.6 not found\n")
         log.flush()
         return
-    x11.XOpenDisplay.restype = ctypes.c_void_p
-    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
-    x11.XDefaultRootWindow.restype = ctypes.c_void_p
-    x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
-    x11.XCreateBitmapFromData.restype = ctypes.c_void_p
-    x11.XCreateBitmapFromData.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
-    x11.XCreateBitmapCursor.restype = ctypes.c_void_p
-    x11.XCreateBitmapCursor.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
-    x11.XFreePixmap.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-    x11.XDefineCursor.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
-    dpy = x11.XOpenDisplay(None)
-    if not dpy:
-        log.write("Cursor hide: XOpenDisplay failed (DISPLAY=" + str(os.environ.get("DISPLAY")) + ")\n")
+    try:
+        dpy = _define_blank_cursor(x11)
+    except Exception as e:
+        log.write("Cursor hide: unexpected error (" + str(e) + "); continuing with visible cursor\n")
         log.flush()
         return
-    root = x11.XDefaultRootWindow(dpy)
-    # 1x1 all-zero bitmap: source and mask both blank => fully transparent pixel
-    bitmap = x11.XCreateBitmapFromData(dpy, root, b"\x00", 1, 1)
-    if not bitmap:
-        log.write("Cursor hide: XCreateBitmapFromData failed\n")
-        log.flush()
-        return
-    cursor = x11.XCreateBitmapCursor(dpy, root, bitmap, bitmap, 0, 0)
-    if not cursor:
-        log.write("Cursor hide: XCreateBitmapCursor failed\n")
-        log.flush()
-        return
-    x11.XFreePixmap(dpy, bitmap)
-    if x11.XDefineCursor(dpy, root, cursor) != 0:
-        log.write("Cursor hide: XDefineCursor failed\n")
-        log.flush()
+    if dpy is None:
         return
     _x11_display = dpy
     log.write("Cursor hide: blank cursor defined on root window (opt out: --show-cursor)\n")
