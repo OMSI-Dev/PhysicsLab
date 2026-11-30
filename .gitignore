@@ -1,0 +1,12 @@
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Virtual environments — machine-specific, never commit.
+# Rebuild with: python3 -m venv venv && venv/bin/pip install -r requirements.txt
+venv/
+.venv/
+
+# App runtime artifacts (rewritten on every start)
+log.txt
+levels.json
