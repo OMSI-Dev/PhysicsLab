@@ -173,6 +173,28 @@ def changeImage(currentMask):
         log.flush()
         mask_blend = None
 
+# Live brightness/contrast, adjusted from the display thread:
+#   out = frame * alpha + beta   (cv2.convertScaleAbs, clamped to 0..255)
+# W/S = brightness up/down (beta, -100..+100), A/D = contrast down/up
+# (alpha, 0.5..2.0), R = reset. Current values show on the FPS line (key 5).
+brightness = 0.0
+contrast = 1.0
+
+def bump_brightness(delta):
+    global brightness
+    brightness = max(-100.0, min(100.0, brightness + delta))
+    print("Brightness: %+.0f" % brightness)
+
+def bump_contrast(delta):
+    global contrast
+    contrast = max(0.5, min(2.0, contrast + delta))
+    print("Contrast: %.2f" % contrast)
+
+def reset_levels():
+    global brightness, contrast
+    brightness, contrast = 0.0, 1.0
+    print("Brightness/contrast reset")
+
 def capture_worker():
     """Reads and processes frames off the display thread, as fast as the
     camera allows. Only the newest finished frame is kept, so slow frames
@@ -217,6 +239,10 @@ def capture_worker():
                 log.write("Frame blend error (" + str(err_count) + "x): " + str(e) + '\n')
                 log.flush()
                 print("Frame blend error: " + str(e))
+        # Live brightness/contrast (keys W/S/A/D/R), applied after the mask
+        # blend on the full internal-resolution frame
+        if brightness != 0.0 or contrast != 1.0:
+            out = cv2.convertScaleAbs(out, alpha=contrast, beta=brightness)
         with frame_lock:
             latest_frame["img"] = out
             latest_frame["gen"] += 1
@@ -323,6 +349,9 @@ def run_display():
                 text = "FPS: %.1f  (%.0f ms/frame)" % (ema_fps, render_ms["v"])
                 cv2.putText(img, text, (30, 80), cv2.FONT_HERSHEY_SIMPLEX, 2.0, (0, 0, 255), 4, cv2.LINE_AA)
                 cv2.putText(img, text, (30, 80), cv2.FONT_HERSHEY_SIMPLEX, 2.0, (255, 255, 255), 2, cv2.LINE_AA)
+                levels = "Bright: %+.0f  Contrast: %.2f" % (brightness, contrast)
+                cv2.putText(img, levels, (30, 120), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 255), 3, cv2.LINE_AA)
+                cv2.putText(img, levels, (30, 120), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 1, cv2.LINE_AA)
             cv2.imshow(win_name, img)
         key = cv2.waitKey(FRAME_DELAY_MS) & 0xFF
         if key == 27:  # Esc
@@ -337,6 +366,16 @@ def run_display():
             changeImage(4)
         elif key == ord('5'):
             fps_visible = not fps_visible
+        elif key == ord('w'):
+            bump_brightness(10)
+        elif key == ord('s'):
+            bump_brightness(-10)
+        elif key == ord('a'):
+            bump_contrast(-0.1)
+        elif key == ord('d'):
+            bump_contrast(0.1)
+        elif key == ord('r'):
+            reset_levels()
     cv2.destroyAllWindows()
 
 worker_thread = threading.Thread(target=capture_worker, daemon=True)
