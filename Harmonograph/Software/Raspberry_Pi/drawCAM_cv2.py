@@ -1,4 +1,5 @@
 import sys, os
+import ctypes
 import time
 import threading
 import cv2
@@ -17,6 +18,7 @@ internal_width, internal_height = 1280, 720
 
 FPS = 25.0
 FRAME_DELAY_MS = max(1, int(1000 / FPS))
+show_cursor = "--show-cursor" in sys.argv
 
 current_dir = get_current_dir()
 log_file_path = os.path.join(current_dir, "log.txt")
@@ -225,11 +227,72 @@ def capture_worker():
         if delay > 0:
             time.sleep(delay)
 
+_x11_display = None
+
+def hide_cursor():
+    """Define a blank 1x1 cursor on the X root window so the pointer is
+    invisible on this kiosk display.
+
+    The mouse does nothing here (mask switching is keys 1-5), so a
+    permanently hidden cursor is the correct behavior, and it survives
+    whatever happens to unclutter (never started, thrashing, jitter
+    re-arm). ctypes + libX11 only, no new dependency.
+
+    The display connection must stay open for the process lifetime: the
+    X server frees a client's resources (including this cursor) when the
+    client disconnects, and windows then revert to the default cursor.
+    Process exit closes the connection and restores the normal cursor.
+    """
+    global _x11_display
+    try:
+        x11 = ctypes.CDLL("libX11.so.6")
+    except OSError:
+        log.write("Cursor hide: libX11.so.6 not found\n")
+        log.flush()
+        return
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x11.XDefaultRootWindow.restype = ctypes.c_void_p
+    x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+    x11.XCreateBitmapFromData.restype = ctypes.c_void_p
+    x11.XCreateBitmapFromData.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_int]
+    x11.XCreateBitmapCursor.restype = ctypes.c_void_p
+    x11.XCreateBitmapCursor.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+    x11.XFreePixmap.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    x11.XDefineCursor.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    dpy = x11.XOpenDisplay(None)
+    if not dpy:
+        log.write("Cursor hide: XOpenDisplay failed (DISPLAY=" + str(os.environ.get("DISPLAY")) + ")\n")
+        log.flush()
+        return
+    root = x11.XDefaultRootWindow(dpy)
+    # 1x1 all-zero bitmap: source and mask both blank => fully transparent pixel
+    bitmap = x11.XCreateBitmapFromData(dpy, root, b"\x00", 1, 1)
+    if not bitmap:
+        log.write("Cursor hide: XCreateBitmapFromData failed\n")
+        log.flush()
+        return
+    cursor = x11.XCreateBitmapCursor(dpy, root, bitmap, bitmap, 0, 0)
+    if not cursor:
+        log.write("Cursor hide: XCreateBitmapCursor failed\n")
+        log.flush()
+        return
+    x11.XFreePixmap(dpy, bitmap)
+    if x11.XDefineCursor(dpy, root, cursor) != 0:
+        log.write("Cursor hide: XDefineCursor failed\n")
+        log.flush()
+        return
+    _x11_display = dpy
+    log.write("Cursor hide: blank cursor defined on root window (opt out: --show-cursor)\n")
+    log.flush()
+
 win_name = "Harmonograph"
 cv2.namedWindow(win_name, cv2.WINDOW_NORMAL)
 cv2.resizeWindow(win_name, 1920, 1080)
 # Borderless fullscreen on X11 (removes the title bar via override-redirect)
 cv2.setWindowProperty(win_name, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
+if not show_cursor:
+    hide_cursor()
 
 fps_visible = False
 last_shown_gen = 0
