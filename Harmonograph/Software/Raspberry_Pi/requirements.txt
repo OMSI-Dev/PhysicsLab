@@ -1,2 +1,16 @@
-opencv-python>=4.8
-Pillow>=10.0
+# Harmonograph camera display — drawCAM_cv2.py
+#
+# Third-party imports in the active script: cv2 + numpy only.
+#
+# opencv-python 5.0.0.93 ships prebuilt cp37-abi3 wheels (verified on PyPI)
+# for Windows (x86/x64), macOS (Intel + Apple Silicon), and Linux
+# (x86_64 + aarch64, i.e. Raspberry Pi 64-bit), CPython 3.7-3.14.
+# 32-bit ARM (armv7, e.g. Pi Zero) has no wheel: pip will build from
+# source there, which is slow but works.
+
+opencv-python==5.0.0.93
+numpy>=2.0
+
+# Pillow is NOT needed by the active cv2 app. Only the archived Tkinter
+# variants (archive/drawCam*.py) require Pillow — add `Pillow>=10.0` back
+# if one of those is ever resurrected.
