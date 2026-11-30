@@ -4,7 +4,7 @@
 #
 # Usage:
 #   ./install_autostart.sh            # runs drawCAM_cv2.py (default)
-#   ./install_autostart.sh drawCAM_720.py
+#   ./install_autostart.sh drawCAM_cv2.py
 #
 # Remove again with:
 #   rm ~/.config/autostart/harmonograph-camera.desktop
