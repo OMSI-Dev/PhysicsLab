@@ -1,5 +1,6 @@
 import sys, os
 import ctypes
+import json
 import time
 import threading
 import cv2
@@ -184,16 +185,46 @@ def bump_brightness(delta):
     global brightness
     brightness = max(-100.0, min(100.0, brightness + delta))
     print("Brightness: %+.0f" % brightness)
+    save_levels()
 
 def bump_contrast(delta):
     global contrast
     contrast = max(0.5, min(2.0, contrast + delta))
     print("Contrast: %.2f" % contrast)
+    save_levels()
 
 def reset_levels():
     global brightness, contrast
     brightness, contrast = 0.0, 1.0
     print("Brightness/contrast reset")
+    save_levels()
+
+# Levels persist across restarts: a tiny JSON file next to the script,
+# written on every change (crash-safe, no flush-on-exit needed).
+levels_file_path = os.path.join(current_dir, "levels.json")
+
+def save_levels():
+    try:
+        with open(levels_file_path, "w") as f:
+            json.dump({"brightness": brightness, "contrast": contrast}, f)
+    except Exception as e:
+        log.write("Levels save error: " + str(e) + '\n')
+        log.flush()
+
+def load_levels():
+    """Restore persisted levels, clamped to the allowed ranges; any
+    problem (missing file, corrupt JSON) just keeps the defaults."""
+    global brightness, contrast
+    try:
+        with open(levels_file_path) as f:
+            data = json.load(f)
+        brightness = max(-100.0, min(100.0, float(data.get("brightness", 0.0))))
+        contrast = max(0.5, min(2.0, float(data.get("contrast", 1.0))))
+        print("Loaded levels: Bright %+.0f, Contrast %.2f" % (brightness, contrast))
+    except Exception:
+        brightness, contrast = 0.0, 1.0
+
+load_levels()
 
 def capture_worker():
     """Reads and processes frames off the display thread, as fast as the
