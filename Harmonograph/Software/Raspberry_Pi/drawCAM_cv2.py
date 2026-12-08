@@ -1,8 +1,10 @@
 import sys, os
 import ctypes
 import json
+import re
 import time
 import threading
+import subprocess
 import cv2
 import numpy as np
 import datetime
@@ -206,7 +208,8 @@ levels_file_path = os.path.join(current_dir, "levels.json")
 def save_levels():
     try:
         with open(levels_file_path, "w") as f:
-            json.dump({"brightness": brightness, "contrast": contrast}, f)
+            json.dump({"brightness": brightness, "contrast": contrast,
+                       "focus_auto": focus_auto, "focus_value": focus_value}, f)
     except Exception as e:
         log.write("Levels save error: " + str(e) + '\n')
         log.flush()
@@ -214,17 +217,141 @@ def save_levels():
 def load_levels():
     """Restore persisted levels, clamped to the allowed ranges; any
     problem (missing file, corrupt JSON) just keeps the defaults."""
-    global brightness, contrast
+    global brightness, contrast, focus_auto, focus_value
     try:
         with open(levels_file_path) as f:
             data = json.load(f)
         brightness = max(-100.0, min(100.0, float(data.get("brightness", 0.0))))
         contrast = max(0.5, min(2.0, float(data.get("contrast", 1.0))))
-        print("Loaded levels: Bright %+.0f, Contrast %.2f" % (brightness, contrast))
+        focus_auto = bool(data.get("focus_auto", True))
+        focus_value = max(FOCUS_MIN, min(FOCUS_MAX, int(data.get("focus_value", 125))))
+        print("Loaded levels: Bright %+.0f, Contrast %.2f, Focus %s" %
+              (brightness, contrast, "auto" if focus_auto else str(focus_value)))
     except Exception:
         brightness, contrast = 0.0, 1.0
 
+# Manual camera focus (Logitech C920). Verified live on the Pi:
+# focus_absolute is 0..250 step 5, and the autofocus bool is exposed as
+# focus_automatic_continuous on this firmware (some builds call it
+# focus_auto, so the name is probed once at startup and cached).
+# OpenCV cannot reach these controls, so we shell out to v4l2-ctl,
+# which works fine while the device is streaming. Keys: '+'/'=' = focus
+# farther (up), '-' = closer (down), 'f' = back to autofocus. State
+# persists in levels.json.
+FOCUS_DEVICE = "/dev/video0"   # C920 capture node (video1 is metadata)
+FOCUS_MIN, FOCUS_MAX, FOCUS_STEP = 0, 250, 5
+focus_auto = True
+focus_value = 125
+_af_ctrl = None  # detected autofocus control name (probed at startup)
+
+def _v4l2(args):
+    """Run v4l2-ctl with the given args. Returns (ok, combined output).
+    Never raises; failures are logged to log.txt instead."""
+    cmd = ["v4l2-ctl", "-d", FOCUS_DEVICE] + args
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=3)
+        out = r.stdout.decode(errors="replace").strip() if r.stdout else ""
+        return r.returncode == 0, out
+    except FileNotFoundError:
+        log.write("Focus: v4l2-ctl not installed (sudo apt install v4l-utils)\n")
+        log.flush()
+    except Exception as e:
+        log.write("Focus: v4l2-ctl error: " + str(e) + "\n")
+        log.flush()
+    return False, ""
+
+def detect_af_control():
+    """Probe once which autofocus control name this camera exposes
+    (focus_auto vs focus_automatic_continuous). Result is cached in
+    _af_ctrl and written to log.txt; None means neither was found."""
+    global _af_ctrl
+    for name in ("focus_auto", "focus_automatic_continuous"):
+        ok, _out = _v4l2(["--get-ctrl", name])
+        if ok:
+            _af_ctrl = name
+    log.write("Focus: autofocus control = " + (_af_ctrl or "NOT FOUND") + "\n")
+    log.flush()
+    return _af_ctrl
+
+def set_focus_auto(enabled):
+    """Set the autofocus control using the detected name; falls back to
+    trying both names if detection never ran or found nothing."""
+    names = [_af_ctrl] if _af_ctrl else ["focus_auto", "focus_automatic_continuous"]
+    for name in names:
+        ok, out = _v4l2(["--set-ctrl", "%s=%d" % (name, 1 if enabled else 0)])
+        if ok:
+            return True
+    log.write("Focus: autofocus control rejected (name=" + str(names) + ")\n")
+    log.flush()
+    return False
+
+def read_focus_value():
+    """Read the camera's current focus_absolute (best effort: while AF
+    is on the control is 'inactive', but the camera usually still tracks
+    the lens position there, so manual mode can start from it)."""
+    ok, out = _v4l2(["--get-ctrl", "focus_absolute"])
+    if not ok:
+        return None
+    m = re.search(r"value=(\d+)", out)
+    return int(m.group(1)) if m else None
+
+def apply_focus():
+    """Push the current focus state to the camera (manual value with AF
+    off, or AF back on). Returns True when the camera accepted it."""
+    if focus_auto:
+        return set_focus_auto(True)
+    # AF off must take effect for focus_absolute to matter; send both in
+    # one command when the AF control name is known.
+    if _af_ctrl:
+        ok, out = _v4l2(["--set-ctrl", "%s=0,focus_absolute=%d" % (_af_ctrl, focus_value)])
+        if ok:
+            return True
+        log.write("Focus: combined AF-off+value rejected: " + out + "\n")
+        log.flush()
+    if not set_focus_auto(False):
+        return False
+    ok, out = _v4l2(["--set-ctrl", "focus_absolute=%d" % focus_value])
+    if not ok:
+        log.write("Focus: focus_absolute rejected: " + out + "\n")
+        log.flush()
+    return ok
+
+def bump_focus(delta):
+    """+/- keys: step manual focus by FOCUS_STEP, clamped to the C920
+    range. First manual press disables autofocus, starting from wherever
+    autofocus had parked the lens so the transition is seamless."""
+    global focus_auto, focus_value
+    if focus_auto:
+        focus_auto = False
+        cur = read_focus_value()
+        if cur is not None:
+            focus_value = max(FOCUS_MIN, min(FOCUS_MAX, cur))
+        print("Focus: manual (autofocus off, value %d)" % focus_value)
+    focus_value = max(FOCUS_MIN, min(FOCUS_MAX, focus_value + delta))
+    if apply_focus():
+        print("Focus: %d%s" % (focus_value, " (max)" if focus_value == FOCUS_MAX else (" (min)" if focus_value == FOCUS_MIN else "")))
+    else:
+        print("Focus: camera rejected change (see log.txt)")
+    save_levels()
+
+def toggle_focus_auto():
+    """'f' key: hand focus back to the camera's autofocus."""
+    global focus_auto
+    focus_auto = not focus_auto
+    if focus_auto:
+        print("Focus: autofocus on")
+    else:
+        print("Focus: manual at %d" % focus_value)
+    apply_focus()
+    save_levels()
+
 load_levels()
+# Probe the autofocus control name once at startup (logged to log.txt),
+# then if manual focus was persisted, hand it to the camera right away
+# so the view stays stable across restarts (autofocus default = do nothing).
+detect_af_control()
+if not focus_auto:
+    apply_focus()
 
 def capture_worker():
     """Reads and processes frames off the display thread, as fast as the
@@ -422,6 +549,9 @@ def run_display():
                 levels = "Bright: %+.0f  Contrast: %.2f" % (brightness, contrast)
                 cv2.putText(img, levels, (30, 120), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 255), 3, cv2.LINE_AA)
                 cv2.putText(img, levels, (30, 120), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 1, cv2.LINE_AA)
+                focus_txt = "Focus: %s" % ("auto" if focus_auto else str(focus_value))
+                cv2.putText(img, focus_txt, (30, 160), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 255), 3, cv2.LINE_AA)
+                cv2.putText(img, focus_txt, (30, 160), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (255, 255, 255), 1, cv2.LINE_AA)
             cv2.imshow(win_name, img)
         key = cv2.waitKey(FRAME_DELAY_MS) & 0xFF
         if key == 27:  # Esc
@@ -446,6 +576,12 @@ def run_display():
             bump_contrast(0.1)
         elif key == ord('r'):
             reset_levels()
+        elif key == ord('+') or key == ord('='):
+            bump_focus(+FOCUS_STEP)
+        elif key == ord('-') or key == ord('_'):
+            bump_focus(-FOCUS_STEP)
+        elif key == ord('f'):
+            toggle_focus_auto()
     cv2.destroyAllWindows()
 
 worker_thread = threading.Thread(target=capture_worker, daemon=True)
