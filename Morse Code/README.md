@@ -121,92 +121,167 @@ Referencing documentation found in `/Manufacturing`: `V1_Teensy 4.0 - Main Contr
     b) 2x LED fixtures
 ```
 
-# Circuit pinouts
+# Circuit Pinout
 
-*PT2811 pinout found in `/telegraph/Components/Teensy 4.1 - Telegraph AV controller/PRJC8211 Audio Shield/`
-*Other general component pinouts found in repository `OMSI-methods`
+Teensy 4.0 telegraph interface board. Transcribed from the schematic (single page).
 
-## Externals
-**Teensy 4.0 -> PT2811 Audio Shield**
+---
 
-1. Pin 7 -> DIN(data)
-2. Pin 20 -> WS (serial bus)
-3. Pin 21 -> BCK (bit clock)
-4. 3.3V -> VCC
-5. GND -> GND
+## 1. Power
 
-**PT2811 -> ZK-502T Amplifier**
+| Rail | Source | Protection | Notes |
+|------|--------|-----------|-------|
+| 12 V | Terminal `X2` (3-pin) | P-MOSFET reverse-voltage protection (`Q2`, TSM7P06CP) | 10 µF bulk cap (`C1`); indicator LED `D2` + `R1` (~680 Ω?) |
+| 5 V | Terminal `X3` (Phoenix 5.00 mm, 2-pin) | P-MOSFET reverse-voltage protection (`Q3`, TSM7P06CP) | 100 nF cap (`C3`); red LED `D3` + `R4` 150 Ω |
+| 3.3 V | LDO from 5 V | Fed from the protected 5 V rail | 10 µF output cap (`C2`) |
 
-1. Audio jack -> Audio input 
+### Power connectors
 
-**Teensy 4.0 -> circuit board**
+| Ref | Pin | Net |
+|-----|-----|-----|
+| `X3` | 1 | 5V |
+| `X3` | 2 | GND |
+| `X2` | 1–3 | 12V |
 
-1. GND -> GND (V1 hotwired...)
-2. VCC -> 5V (V1 hotwired...)
-3. Pin 14 -> SW_DATA
-4. Pin 3 -> LED_DATA
+### 3.3 V regulator pins
 
-**12V telegraph -> circuit board**
+| Pin | Net |
+|-----|-----|
+| VIN | 5V (protected) |
+| ADJ/GND | GND |
+| VOUT, VOUT_2, VOUT_3, VOUT_4 | 3.3V |
+| NC, NC_2 | Not connected |
 
-*= signal line connected at this point
-1. GND -> GND
-2. Signal -> (10kΩ -> 12V) -> (GND -> Green LED -> 500Ω -> *Mosfet -> 12V) -> SW_OUTPUT
+---
 
-**12V LED -> circuit board**
+## 2. Teensy 4.0 Pin Map
 
-1. VIN -> 12V
-2. GND -> (Mosfet -> 10KΩ -> LED_DATA) -> GND
+### Used
 
-## Power
+| Teensy Pin | Function (per symbol) | Net | Direction | Connects To |
+|-----------:|-----------------------|-----|-----------|-------------|
+| 14 | A0 / TX3 / S/PDIF_IN | `DATA_IN` | Input | Voltage divider (R2/R3) from `DATA_CHANNEL` |
+| 3 | LRCLK2 | `LED_DATA` | Output | Gate of `Q5` (LED dome driver) |
+| VIN / 3V3 | Supply | 3.3V | Power in | 3.3 V rail (? see notes) |
+| GND1–3 | Ground | GND | Power | Ground |
 
-**12V -> circuit board**
+### Unused
 
-1. VIN -> (P-channel Mosfet -> GND) -> 12V
-2. GND -> GND
-3. (12V -> 500Ω -> Red indicator LED -> GND)
+0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23. USB (D+, D−), 5V, VBAT, ON/OFF, PROGRAM are not used.
 
-**5V -> circuit board** 
+---
 
-1. VIN -> (P-chanel Mosfet -> GND) -> (5V) -> 3.3V regulator
-2. (5V -> 100nF -> GND)
-3. (3.3V -> 10uF -> GND)
-4. (5V -> 150Ω -> Red indicator LED -> GND )
+## 3. Inputs & Outputs
 
-## Connections 
-**Note:** The header and ethernet port system on this board is designed with precautions of future mechanical failures. On-board headers are bridged with `header jumpers` to the target signal destination on the ethernet port.
+### LED dome output
 
-Main signals are `SW_OUT` and `SW_IN`, both which get bridged to the signal path options. For example, `SW_OUTPUT` is bridged to `SW_OUT` OR `SW_OUT(2)`. Misc signals are also interfaceable.
+| Item | Detail |
+|------|--------|
+| Connector | Phoenix 5.00 mm, 2-pin |
+| Driver | `Q5`, low-side N-MOSFET (marked 316 mA / 60 V / 1.6 Ω) |
+| Gate drive | `LED_DATA` (Teensy pin 3) via `R5` |
+| Load path | `LED_OUT` → load → 12 V (? see notes) |
 
-**RJ45 Ethernet Port (J1)** 
+| Pin | Net |
+|-----|-----|
+| 1 | 12V (?) |
+| 2 | `LED_OUT` (switched to GND by `Q5`) |
 
-1. Pin 1 -> SW_OUT(2)
-2. Pin 2 -> MISC(4)
-3. Pin 3 -> SW_OUT 
-4. Pin 4 -> MISC(3)
-5. Pin 5 -> SW_IN(2)
-6. Pin 6 -> MISC(2)
-7. Pin 7 -> SW_IN
+### Telegraph button output
 
-### JST connections for ethernet signals**
+| Item | Detail |
+|------|--------|
+| Connector | Phoenix 5.00 mm, 2-pin |
+| Indicator | Green LED + `R7` (~500 Ω) to GND |
+| Signal net | `TELE_OUT` |
 
-**JST header J2**
+| Pin | Net |
+|-----|-----|
+| 1 | `TELE_OUT` |
+| 2 | GND |
 
-1. SW_OUT
-2. SW_OUTPUT
-3. SW_OUT(2)
+---
 
-**JST header J3**
+## 4. Ethernet / Channel Terminals
 
-1. SW_IN
-2. Signal -> (560Ω -> SW_DATA) -> 220Ω -> GND
-3. SW_IN(2)
+### `J1`: RJ45 (8-pin)
 
-**JST header J4**
+| Pin | Net |
+|----:|-----|
+| 1 | `CH2(1)` |
+| 2 | `CH2(2)` |
+| 3 | `CH1(2)` |
+| 4 | `CH1` |
+| 5 | `GND` (?) |
+| 6 | `CH2` (?) |
+| 7 | `CH1(2)` (?) |
+| 8 | `CH1(1)` |
 
-1. MISC(1)
-2. MISC(2)
-3. MISC(3)
-4. MISC(4)
+### `J2`: Channel 1 (3-pin)
+
+| Pin | Net |
+|----:|-----|
+| 1 | `CH1(2)` |
+| 2 | `CH1` |
+| 3 | `CH1(1)` |
+
+### `J3`: Channel 2 (3-pin)
+
+| Pin | Net |
+|----:|-----|
+| 1 | `CH2(2)` |
+| 2 | `CH2` |
+| 3 | `CH2(1)` |
+
+### `J4`: Misc (2-pin)
+
+| Pin | Net |
+|----:|-----|
+| 1 | `GND` |
+| 2 | `MISC(1)` |
+
+### `J5`: Transmit jumper (3-pin, JST)
+
+Selects which channel the telegraph transmit signal drives.
+
+| Pin | Net |
+|----:|-----|
+| 1 | `CH1` |
+| 2 | `TELE_OUT` |
+| 3 | `CH2` |
+
+Jumper `1–2` = transmit on CH1 (A/B designation). Jumper `2–3` = transmit on CH2. 
+
+---
+
+## 5. Receive Path
+
+Receive designation is set by which bridge resistor is populated.
+
+```
+CH2 ──[R6]──┐
+            ├── DATA_CHANNEL ──[R2]──┬── DATA_IN ──► Teensy pin 14
+CH1 ──[R8]──┘                        │
+                                    [R3]
+                                     │
+                                    GND
+```
+
+| Ref | Function | Value |
+|-----|----------|-------|
+| `R6` | Bridge CH2 → `DATA_CHANNEL` | not legible |
+| `R8` | Bridge CH1 → `DATA_CHANNEL` | not legible |
+| `R2` | Divider, upper leg | not legible |
+| `R3` | Divider, lower leg | not legible |
+
+---
+
+## 6. Other
+
+- Five round pads/holes (labeled `PE1`–`PE5`), each tied to GND for mounting
+
+---
+
 
 # Notes for future development
 
