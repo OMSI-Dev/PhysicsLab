@@ -42,17 +42,17 @@ Reverse-Polarity Protection
 ```
 2-PIN Phoenix Terminal (X1)
 [X1-2] -> 12V
-[X1-1] -> LED OUT -> PQFN N-Mosfet*
+[X1-1] -> LED OUT -> PQFN N-Mosfet (Drain)
 
-*PQFN N-Mosfet (Source) -> GND
-*PQFN N-Mosfet (Drain) -> LED_DATA
-*PQFN N-Mosfet <- [X1-1] 
+PQFN N-Mosfet (Gate)   <- LED_DATA (Teensy Pin 3)
+PQFN N-Mosfet (Drain)  <- [X1-1]
+PQFN N-Mosfet (Source) -> GND
 ```
 
 ### INPUT: 12V Telegraph key
 ```
 4-PIN Phoenix Terminal (X4)
-[X4-2] -> TELE_OUT
+[X4-2] -> TELE_OUT (key positive lead, fed 12V from C1, see Hardwired Connections)
 [X4-1] -> GND
 ```
 ```
@@ -128,7 +128,7 @@ DATA_CHANNEL-> 560Ω (R2) -> DATA_IN -> 220Ω -> GND
 C1 [Positive] -> Resistor Pair [100Ω + 100Ω]*
 
 *Resistor Pair Leg [1] -> C1
-*Resistor Pair Leg [2] -> 12V Telegraph Key Lead [X4-1]
+*Resistor Pair Leg [2] -> 12V Telegraph Key Positive Lead [X4-2]
 ```
 
 # PARTS LIST
@@ -154,7 +154,7 @@ C3 100nF
 
 R1 500Ω
 
-R2 N/A (jumper)
+R2 560Ω
 
 R3 N/A (jumper)
 
@@ -171,5 +171,3 @@ R7 500Ω
 Teensy 4.0
 
 [PT28211 Audio Hat](https://www.pjrc.com/teensy/gui/index.html)
-
-
